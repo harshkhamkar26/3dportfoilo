@@ -246,49 +246,59 @@ export function App() {
     register(studio.shelf, { seg: 14, key: 'research', tip: `XAI Frame · Browse All ${PROJECTS.length} Repos` });
     register(studio.winGroup, { seg: 16, key: 'about', tip: 'Campus Window · About Harsh' });
 
-    // EXACT t=0.0–3.0s Reference Video Pacing:
-    // 0.0–0.6s ring 012->100 -> 0.62s dot -> 0.84s galaxy burst -> 1.55s sparkling HARSH. -> 2.55s solid HARSH. + Earth!
+    // Bulletproof t=0–3.5s Reference Video Intro:
+    // Waits for WebGL first-frame shader compile + 2 rAF ticks so mobile phones NEVER skip the 0–1s ring/dot/burst!
     let introTL = null;
+    let startRaf1 = 0;
+    let startRaf2 = 0;
+    let cancelledIntro = false;
     const pctObj = { v: 12 };
-    const playIntro = () => {
-      if (introTL) introTL.kill();
-      setWordmarkSolid(false);
-      setIntroPct(12);
-      setIntroPhase('ring');
-      space.introPoints.visible = true;
-      space.earthGroup.visible = false;
-      if (reduced) {
-        space.introUniforms.uOpacity.value = 0; space.introPoints.visible = false;
-        space.earthGroup.visible = true;
-        setIntroPhase('done'); setIntroPct(100); setWordmarkSolid(true); return;
-      }
+    const startIntroTimeline = () => {
+      if (cancelledIntro) return;
       pctObj.v = 12;
       space.introUniforms.uGalaxyMix.value = 0;
       space.introUniforms.uWordMix.value = 0;
       space.introUniforms.uOpacity.value = 0;
       if (flareRef.current) flareRef.current.style.opacity = '0';
 
+      // Subtle, unmistakable ring -> dot -> galaxy -> HARSH. pacing visible on BOTH laptop & phone!
       introTL = gsap.timeline()
         .to(pctObj, {
           v: 100,
-          duration: 0.52,
+          duration: 0.95,
           ease: 'power2.inOut',
           onUpdate: () => setIntroPct(Math.round(pctObj.v)),
-        }, 0.04)
-        .call(() => setIntroPhase('dot'), null, 0.62)
-        .to(space.introUniforms.uOpacity, { value: 1, duration: 0.14, ease: 'power1.out' }, 0.66)
-        .call(() => setIntroPhase('burst'), null, 0.84)
-        .to(space.introUniforms.uGalaxyMix, { value: 1, duration: 0.75, ease: 'power3.out' }, 0.84)
-        .to(space.introUniforms.uWordMix, { value: 1, duration: 0.82, ease: 'power3.inOut' }, 1.55)
-        .fromTo(flareRef.current, { opacity: 0, xPercent: -48 }, { opacity: 0.9, xPercent: 10, duration: 0.45, ease: 'power2.out' }, 2.0)
-        .to(flareRef.current, { opacity: 0, xPercent: 58, duration: 0.55, ease: 'power2.in' }, 2.45)
+        }, 0.08)
+        .call(() => setIntroPhase('dot'), null, 1.08)
+        .to(space.introUniforms.uOpacity, { value: 1, duration: 0.18, ease: 'power1.out' }, 1.12)
+        .call(() => setIntroPhase('burst'), null, 1.38)
+        .to(space.introUniforms.uGalaxyMix, { value: 1, duration: 0.85, ease: 'power3.out' }, 1.38)
+        .to(space.introUniforms.uWordMix, { value: 1, duration: 0.9, ease: 'power3.inOut' }, 2.15)
+        .fromTo(flareRef.current, { opacity: 0, xPercent: -48 }, { opacity: 0.9, xPercent: 10, duration: 0.45, ease: 'power2.out' }, 2.6)
+        .to(flareRef.current, { opacity: 0, xPercent: 58, duration: 0.55, ease: 'power2.in' }, 3.05)
         .call(() => {
           space.earthGroup.visible = true;
           setIntroPhase('done');
           setWordmarkSolid(true);
-        }, null, 2.55)
-        .to(space.introUniforms.uOpacity, { value: 0, duration: 0.5, ease: 'power2.inOut' }, 2.6)
-        .call(() => { space.introPoints.visible = false; }, null, 3.15);
+        }, null, 3.15)
+        .to(space.introUniforms.uOpacity, { value: 0, duration: 0.55, ease: 'power2.inOut' }, 3.2)
+        .call(() => { space.introPoints.visible = false; }, null, 3.8);
+    };
+
+    const playIntro = () => {
+      if (introTL) introTL.kill();
+      cancelAnimationFrame(startRaf1);
+      cancelAnimationFrame(startRaf2);
+      setWordmarkSolid(false);
+      setIntroPct(12);
+      setIntroPhase('ring');
+      space.introPoints.visible = true;
+      space.earthGroup.visible = false;
+      // Pre-render one frame so mobile GPU compiles shaders BEFORE starting the 0–1s clock!
+      renderer.render(space.scene, camera);
+      startRaf1 = requestAnimationFrame(() => {
+        startRaf2 = requestAnimationFrame(startIntroTimeline);
+      });
     };
     replayRef.current = () => { stopTour(); window.scrollTo({ top: 0, behavior: 'auto' }); playIntro(); };
     playIntro();
@@ -423,7 +433,7 @@ export function App() {
       const inMumbai = p >= mumbaiBoundary && p < nightBoundary;
       const inNight = p >= nightBoundary && !inStudio;
       audioEngine.setMode(inStudio ? 'studio' : 'space');
-      const introHidingEarth = introTL && introTL.time() < 2.4 && p < 0.03;
+      const introHidingEarth = (!introTL || introTL.time() < 3.05) && p < 0.03;
       space.earthGroup.visible = !introHidingEarth && p < mumbaiBoundary;
       space.mumbaiGroup.visible = inMumbai;
       space.nightGroup.visible = inNight;
@@ -502,6 +512,9 @@ export function App() {
     animate();
 
     return () => {
+      cancelledIntro = true;
+      cancelAnimationFrame(startRaf1);
+      cancelAnimationFrame(startRaf2);
       cancelAnimationFrame(raf);
       if (introTL) introTL.kill();
       st.kill();
@@ -584,7 +597,7 @@ export function App() {
               <button type="button" className="ref-mini-btn" onClick={toggleTour} title="Auto-play 30s video tour">
                 {tourActive ? '⏸' : '▶'}<span className="hide-xs"> {tourActive ? 'Stop' : 'Tour'}</span>
               </button>
-              <button type="button" className="ref-mini-btn hide-xs" onClick={() => replayRef.current()} title="Replay 0–1s intro">↻</button>
+              <button type="button" className="ref-mini-btn" onClick={() => replayRef.current()} title="Replay 0–1s intro" aria-label="Replay intro">↻</button>
             </>
           )}
           <button type="button" className="ref-mini-btn" onClick={() => setSimpleView((v) => !v)} aria-pressed={simpleView}>
