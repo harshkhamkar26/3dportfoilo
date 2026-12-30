@@ -183,14 +183,54 @@ export function App() {
     renderer.toneMappingExposure = 0.96;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    const camera = new THREE.PerspectiveCamera(isMobile ? 54 : 44, window.innerWidth / window.innerHeight, 0.1, 200);
-    camera.position.set(0, 1.4, 25.5);
+    const initAspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const isPortraitInit = initAspect < 0.9;
+    const camera = new THREE.PerspectiveCamera(
+      isPortraitInit ? 60 : (isMobile ? 54 : 44),
+      initAspect,
+      0.1,
+      200
+    );
+    camera.position.set(0, 1.4, isPortraitInit ? 29.5 : 25.5);
     camera.lookAt(0, -2.6, -12);
 
     const space = buildSpaceOpening(isMobile);
     const studio = buildReferenceStudio(tierConfig);
     studioRef.current = studio;
     studio.loadStudioEnv(renderer);
+
+    // Responsive 3D framing: keeps galaxy, HARSH. wordmark, Earth, Mumbai & Karjat full-bleed on phones AND laptops!
+    const applyResponsiveFraming = () => {
+      const w = window.innerWidth;
+      const h = Math.max(1, window.innerHeight);
+      const aspect = w / h;
+      const portrait = aspect < 0.92;
+      camera.aspect = aspect;
+      camera.fov = portrait ? 60 : (w <= 960 ? 50 : 44);
+      camera.updateProjectionMatrix();
+
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+
+      // Scale GPU particle wordmark ("HARSH.") + galaxy so it NEVER clips off phone edges
+      const wordVisW = 2 * tanHalfFov * 19.5 * aspect;
+      const wordScale = THREE.MathUtils.clamp((wordVisW * 0.86) / 19.2, 0.34, 1.0);
+      space.introPoints.scale.setScalar(wordScale);
+
+      // Cover-scale Earth, Mumbai, and UAI night backdrops so portrait phones have ZERO black bars!
+      const earthDist = 43.5;
+      const earthCover = Math.max(1, (2 * tanHalfFov * earthDist * 1.15) / 37.125, (2 * tanHalfFov * earthDist * aspect * 1.12) / 66);
+      space.earth.scale.setScalar(earthCover);
+
+      const cityDist = 23.0;
+      const cityCover = Math.max(1, (2 * tanHalfFov * cityDist * 1.18) / 20.25, (2 * tanHalfFov * cityDist * aspect * 1.12) / 36);
+      space.mumbaiPlane.scale.setScalar(cityCover);
+      space.backdrop.scale.setScalar(cityCover);
+
+      // Center holographic AI neural core on narrow portrait screens so it isn't cropped off the right edge
+      space.neuralCore.position.x = portrait ? 0.25 : 2.35;
+      space.neuralCore.scale.setScalar(portrait ? 0.78 : 1.0);
+    };
+    applyResponsiveFraming();
     // Crisp direct rendering (eliminates milky bloom haze & doubles FPS in studio!)
 
     // Tag clickable 3D studio objects with rich dynamic labels & actions!
@@ -300,6 +340,9 @@ export function App() {
     };
     const onClick = (e) => {
       if (e.target !== canvas || scrollP < studioHitStart) return;
+      // Always refresh pointer coords on tap/click so mobile touchscreens raycast accurately!
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(clickTargets, false);
       if (!hits.length) return;
@@ -323,10 +366,8 @@ export function App() {
     window.addEventListener('click', onClick);
 
     const onResize = () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.fov = window.innerWidth <= 720 ? 54 : 44;
-      camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      applyResponsiveFraming();
       studio.dustUniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
       space.introUniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
       ScrollTrigger.refresh();
@@ -403,8 +444,18 @@ export function App() {
         const e = k * k * (3 - 2 * k);
         cPos.lerpVectors(tmpA.set(...a.cam.pos), tmpB.set(...b.cam.pos), e);
         cLook.lerpVectors(tmpA.set(...a.cam.look), tmpB.set(...b.cam.look), e);
+        // Pull camera back & lift gaze slightly on portrait phones so the 3D scene frames cleanly above the bottom card!
+        if (camera.aspect < 0.92) {
+          const pull = THREE.MathUtils.clamp(1.18 / Math.max(0.45, camera.aspect), 1.08, 1.85);
+          tmpA.subVectors(cPos, cLook).multiplyScalar(pull);
+          cPos.copy(cLook).add(tmpA);
+          cPos.x = THREE.MathUtils.clamp(cPos.x, -5.8, 5.8);
+          cPos.z = THREE.MathUtils.clamp(cPos.z, -2.5, 7.6);
+          cLook.y -= 0.45;
+        }
       } else if (p < 1 / N_SEGS) {
-        cPos.set(0, 1.4, 25.5); cLook.set(0, -2.6, -12);
+        const zIntro = camera.aspect < 0.92 ? 27.5 : 25.5;
+        cPos.set(0, 1.4, zIntro); cLook.set(0, -2.6, -12);
       } else if (p < 2 / N_SEGS) {
         const k = (p - 1 / N_SEGS) * N_SEGS;
         cPos.set(0, THREE.MathUtils.lerp(1.4, 2.8, k), THREE.MathUtils.lerp(25.5, 19.5, k));
@@ -416,13 +467,13 @@ export function App() {
       } else if (p < nightBoundary) {
         // Smooth aerial push-in over Mumbai coastline, Marine Drive & Bandra–Worli Sea Link!
         const k = (p - mumbaiBoundary) * N_SEGS;
-        cPos.set(THREE.MathUtils.lerp(-1.1, 0.8, k), THREE.MathUtils.lerp(2.0, 1.35, k), THREE.MathUtils.lerp(-4.2, -9.2, k));
-        cLook.set(THREE.MathUtils.lerp(0.2, 1.4, k), THREE.MathUtils.lerp(1.1, 0.8, k), -25.5);
+        cPos.set(THREE.MathUtils.lerp(camera.aspect < 0.92 ? -0.35 : -1.1, camera.aspect < 0.92 ? 0.35 : 0.8, k), THREE.MathUtils.lerp(2.0, 1.35, k), THREE.MathUtils.lerp(-4.2, -9.2, k));
+        cLook.set(THREE.MathUtils.lerp(0.1, camera.aspect < 0.92 ? 0.3 : 1.4, k), THREE.MathUtils.lerp(1.1, 0.8, k), -25.5);
       } else {
         // Smooth cinematic push-in straight across blue-hour UAI Karjat Valley toward the glowing AI Lab & holographic neural core!
         const k = (p - nightBoundary) * N_SEGS;
-        cPos.set(THREE.MathUtils.lerp(-0.9, 1.2, k), THREE.MathUtils.lerp(2.2, 1.5, k), THREE.MathUtils.lerp(-4.5, -9.8, k));
-        cLook.set(THREE.MathUtils.lerp(0.2, 1.8, k), THREE.MathUtils.lerp(1.4, 1.5, k), -25.5);
+        cPos.set(THREE.MathUtils.lerp(camera.aspect < 0.92 ? -0.25 : -0.9, camera.aspect < 0.92 ? 0.35 : 1.2, k), THREE.MathUtils.lerp(2.2, 1.5, k), THREE.MathUtils.lerp(-4.5, -9.8, k));
+        cLook.set(THREE.MathUtils.lerp(0.1, camera.aspect < 0.92 ? 0.45 : 1.8, k), THREE.MathUtils.lerp(1.4, 1.5, k), -25.5);
       }
 
       // Animate floating 3D holographic AI neural core & drifting golden fireflies!
@@ -528,16 +579,16 @@ export function App() {
               >
                 {soundOn ? (
                   <span className="eq-bars" aria-hidden="true"><i /><i /><i /></span>
-                ) : '♪'} Music
+                ) : '♪'} <span className="hide-xs">Music</span>
               </button>
               <button type="button" className="ref-mini-btn" onClick={toggleTour} title="Auto-play 30s video tour">
-                {tourActive ? '⏸ Stop' : '▶ Tour'}
+                {tourActive ? '⏸' : '▶'}<span className="hide-xs"> {tourActive ? 'Stop' : 'Tour'}</span>
               </button>
-              <button type="button" className="ref-mini-btn" onClick={() => replayRef.current()} title="Replay 0–1s intro">↻</button>
+              <button type="button" className="ref-mini-btn hide-xs" onClick={() => replayRef.current()} title="Replay 0–1s intro">↻</button>
             </>
           )}
           <button type="button" className="ref-mini-btn" onClick={() => setSimpleView((v) => !v)} aria-pressed={simpleView}>
-            {simpleView ? '3D View' : 'Simple View'}
+            {simpleView ? '3D View' : <><span className="hide-xs">Simple View</span><span className="show-xs">Simple</span></>}
           </button>
         </div>
       </header>

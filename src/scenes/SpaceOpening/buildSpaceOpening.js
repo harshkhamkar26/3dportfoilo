@@ -324,7 +324,7 @@ export function buildSpaceOpening(isMobile) {
           p = mix(p, aWord, uWordMix);
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = (aSize * (1.05 + uWordMix * 0.35) * uPixelRatio * 44.0) / max(1.0, -mv.z);
+          gl_PointSize = clamp((aSize * (1.05 + uWordMix * 0.35) * uPixelRatio * 44.0) / max(1.0, -mv.z), 1.6, 20.0);
           vTint = aTint;
         }
       `,
@@ -504,6 +504,7 @@ export function buildSpaceOpening(isMobile) {
     mumbaiGroup,
     mumbaiPlane,
     nightGroup,
+    backdrop,
     neuralCore,
     ring1,
     ring2,
